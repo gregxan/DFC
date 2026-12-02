@@ -335,16 +335,24 @@ UART-related interrupt (B-20).
   last second, in mG. Keep the board still to read sensor noise.
   `py tools\fwstatus.py COM7 --rate 100` sets the rate from a script. The
   setting lasts until the next reset, unless you type `s`.
-- **Offset removal.** Type `o` to switch whether the Field values (and the
-  application's `mag_field()` / `mag_field16()`) have the calibrated bridge
-  offset removed (the default) or left in. The Offset line shows which.
+- **Offset removal.** Type `o` to switch whether the calibrated bridge
+  offset is subtracted from the Field values (the default) or not. The
+  offset is never taken out of the stored sample: the raw sample always
+  includes it. It is subtracted only when a reading is converted to a field,
+  by `mag_field()` / `mag_field16()` (the console's Field line uses them
+  too), and only once the offset has been calibrated. Each reading records
+  the choice in effect when `mag_read_latest()` copied it
+  (`offset_apply`), so a change applies from the next reading (the next
+  report on the console) and never to half a reading. Calibration carries
+  on either way. The Offset line shows which: `calibrated, subtracted from
+  Field` or `calibrated, NOT subtracted from Field (o)`.
 - **Saving settings.** `s` saves the current rate and offset choice in flash
   as the start-up settings (REQUIREMENTS section 6b). They survive power
   cycles and firmware updates. The `Saved` line shows what is stored. In
   the application, `settings_save_mag_rate(hz)` and
   `settings_save_mag_offset_apply(apply)` do the same (see the stubs in
   `link0_handler()` in `src/app_user.c`). With nothing saved: 1000 Hz
-  (`MAG_RATE_DEFAULT_HZ`), offset removed (`MAG_OFFSET_APPLY_DEFAULT`), see
+  (`MAG_RATE_DEFAULT_HZ`), offset subtracted (`MAG_OFFSET_APPLY_DEFAULT`), see
   `src/config.h`.
 - **Firmware updater (REQUIREMENTS section 6a).** Type `!` and the board
   reboots into its updater on this USB port. The COM port closes and comes

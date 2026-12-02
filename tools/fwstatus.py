@@ -345,7 +345,7 @@ def render(cur: dict[str, dict[str, int]], prev: dict[str, dict[str, int]] | Non
                  f"   SET/RESET: {sr}")
     cal = "valid" if g("CAL", "offset_valid") == 1 else _paint("not calibrated", _YEL, colour)
     if g("CAL", "offset_apply", 1) == 0:  # Rev 2.28 (M-4c); absent on older firmware
-        cal += ", " + _paint("LEFT IN the field", _YEL, colour)
+        cal += ", " + _paint("NOT subtracted from field", _YEL, colour)
     lines.append(f"  offset x {g('CAL', 'ox'):>8}  y {g('CAL', 'oy'):>8}  z {g('CAL', 'oz'):>8}   "
                  f"{cal}, {g('CAL', 'offset_cal')} calibrations")
 
