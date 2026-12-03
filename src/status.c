@@ -1,5 +1,7 @@
 #include "status.h"
 
+#include <string.h>
+
 #include "config.h"
 
 #if APP_USB_STATUS
@@ -24,6 +26,7 @@
 #include "build_id.h"
 #include "updater.h"
 #include "wirecheck.h"
+#include "status_rec.h"
 
 #include "prof.h"
 
@@ -334,32 +337,50 @@ static const char *ms_text(char *b, size_t n, uint16_t us_val) {
     return b;
 }
 
-static const char *boot_verdict(const mag_boot_t *bt) {
+/* Start-up verdict (STATUS_BOOT_VERDICT_*, status_rec.h). */
+static unsigned boot_verdict_id(const mag_boot_t *bt) {
     if (!bt->ran) {
-        return "not run (sensor did not answer with ID 0x30 at start-up)";
+        return STATUS_BOOT_VERDICT_NOT_RUN;
     }
     bool fast = bt->t_fast_us != 0u && bt->t_fast_us < 2000u;
     bool slow_ok = bt->t_slow_us != 0u && bt->t_slow_us != MAG_BOOT_NEVER;
     if (bt->t_fast_us == MAG_BOOT_NEVER && bt->t_slow_us == MAG_BOOT_NEVER) {
-        return "measurements never finish: the TM_M trigger is not taking effect";
+        return STATUS_BOOT_VERDICT_NEVER_FINISH;
     }
     if (!fast && slow_ok) {
-        return "800 Hz setting not taking effect even with STOP-ended writes";
+        return STATUS_BOOT_VERDICT_800HZ_IGNORED;
     }
     if ((bt->direct_status & MMC_STATUS_MEAS_M_DONE) && !(bt->burst_status & MMC_STATUS_MEAS_M_DONE)) {
         /* Expected on the real part (Rev 2.21): handled by reading Status first. */
         if (!(bt->status & MMC_STATUS_OTP_RD_DONE)) {
-            return "OTP_Rd_Done was clear after the software reset";
+            return STATUS_BOOT_VERDICT_OTP_CLEAR;
         }
-        return "sensor timing OK (reading the data clears Meas_M_Done, so Status is read first)";
+        return STATUS_BOOT_VERDICT_OK_STATUS_FIRST;
     }
     if (fast && (bt->t_rs_us == MAG_BOOT_NEVER || bt->t_rs_us >= 2000u)) {
-        return "writes followed by a repeated START are ignored: the DMA configuration needs a STOP after each write";
+        return STATUS_BOOT_VERDICT_RS_IGNORED;
     }
     if (!(bt->status & MMC_STATUS_OTP_RD_DONE)) {
-        return "OTP_Rd_Done was clear after the software reset (start-up check failed); timing otherwise OK";
+        return STATUS_BOOT_VERDICT_OTP_CLEAR_TIMING_OK;
     }
-    return "sensor timing OK";
+    return STATUS_BOOT_VERDICT_OK;
+}
+
+static const char *boot_verdict(const mag_boot_t *bt) {
+    static const char *const k[STATUS_BOOT_VERDICT_COUNT] = {
+        [STATUS_BOOT_VERDICT_NOT_RUN] = "not run (sensor did not answer with ID 0x30 at start-up)",
+        [STATUS_BOOT_VERDICT_NEVER_FINISH] = "measurements never finish: the TM_M trigger is not taking effect",
+        [STATUS_BOOT_VERDICT_800HZ_IGNORED] = "800 Hz setting not taking effect even with STOP-ended writes",
+        [STATUS_BOOT_VERDICT_OTP_CLEAR] = "OTP_Rd_Done was clear after the software reset",
+        [STATUS_BOOT_VERDICT_OK_STATUS_FIRST] =
+            "sensor timing OK (reading the data clears Meas_M_Done, so Status is read first)",
+        [STATUS_BOOT_VERDICT_RS_IGNORED] =
+            "writes followed by a repeated START are ignored: the DMA configuration needs a STOP after each write",
+        [STATUS_BOOT_VERDICT_OTP_CLEAR_TIMING_OK] =
+            "OTP_Rd_Done was clear after the software reset (start-up check failed); timing otherwise OK",
+        [STATUS_BOOT_VERDICT_OK] = "sensor timing OK",
+    };
+    return k[boot_verdict_id(bt)];
 }
 
 /* ---- 80-column layout helpers (Rev 2.22) ------------------------------ */
@@ -540,6 +561,34 @@ static const char *cfsr_text(uint32_t cfsr) {
     return cfsr ? "see CFSR" : "no fault status";
 }
 
+/* The panic message format, copied out of the image with '\n' -> ' '.
+ * False (msg empty) if the pointer or the text does not look valid. */
+#define PANIC_MSG_SIZE 100u
+static bool panic_msg(const crash_t *c, char msg[PANIC_MSG_SIZE]) {
+    /* The format string is in the image: check it before using it. */
+    uintptr_t f = (uintptr_t)c->panic_fmt;
+    bool ok = f >= 0x20000000u && f < 0x20082000u - PANIC_MSG_SIZE;
+    size_t k = 0;
+    for (; ok && k < PANIC_MSG_SIZE - 1u && c->panic_fmt[k] != '\0'; k++) {
+        char ch = c->panic_fmt[k];
+        if ((ch < ' ' || ch > '~') && ch != '\n') {
+            ok = false;
+        }
+    }
+    if (!ok) {
+        msg[0] = '\0';
+        return false;
+    }
+    memcpy(msg, c->panic_fmt, k);
+    msg[k] = '\0';
+    for (size_t i = 0; i < k; i++) {
+        if (msg[i] == '\n') {
+            msg[i] = ' ';
+        }
+    }
+    return true;
+}
+
 static int reset_text(int len) {
     const crash_t *c = crash_last();
     const char *crumb = k_crumb[c->crumb < CRUMB_COUNT ? c->crumb : 0u];
@@ -565,27 +614,10 @@ static int reset_text(int len) {
             snprintf(t, sizeof t, "PANIC in the main loop (%s):", crumb);
         }
         len = wrap(len, "Last reset    ", 14u, t);
-        /* The format string is in the image: check it before using it. */
-        uintptr_t f = (uintptr_t)c->panic_fmt;
-        char msg[100];
-        bool ok = f >= 0x20000000u && f < 0x20082000u - sizeof msg;
-        size_t k = 0;
-        for (; ok && k < sizeof msg - 1u && c->panic_fmt[k] != '\0'; k++) {
-            char ch = c->panic_fmt[k];
-            if ((ch < ' ' || ch > '~') && ch != '\n') {
-                ok = false;
-            }
-        }
-        if (!ok) {
-            snprintf(t, sizeof t, "(message not readable, format at 0x%08" PRIX32 ")", (uint32_t)f);
+        char msg[PANIC_MSG_SIZE];
+        if (!panic_msg(c, msg)) {
+            snprintf(t, sizeof t, "(message not readable, format at 0x%08" PRIX32 ")", (uint32_t)(uintptr_t)c->panic_fmt);
         } else {
-            memcpy(msg, c->panic_fmt, k);
-            msg[k] = '\0';
-            for (size_t i = 0; i < k; i++) {
-                if (msg[i] == '\n') {
-                    msg[i] = ' ';
-                }
-            }
             if (strstr(msg, "%s") != NULL || strstr(msg, "%%") != NULL) {
                 snprintf(t, sizeof t, "\"%s\"", msg); /* not formatted: arguments unknown */
             } else {
@@ -1208,9 +1240,241 @@ void status_poll(void) {
     }
 }
 
+/* ------------------------------------------------- binary records (status_rec.h) */
+
+_Static_assert(STATUS_PROF_SECTIONS == (unsigned)PROF_COUNT - 1u, "status_full_timing_t.prof[] size");
+_Static_assert(sizeof(((status_full_crash_t *)0)->panic_msg) == PANIC_MSG_SIZE, "panic_msg size");
+_Static_assert(sizeof(((status_full_wire_t *)0)->found[0]) == WIRE_MAX_FOUND, "wire found[] size");
+_Static_assert(APP_MODE_USER == 2 && CRASH_KIND_WATCHDOG == 1 && CRASH_KIND_FAULT == 2 && CRASH_KIND_PANIC == 3,
+               "codes status_compact_from_full() relies on");
+
+uint32_t status_seq(void) {
+    return s_seq;
+}
+
+static void ctr(status_ctr_t *o, diag_ctr_t c) {
+    o->total = s_total[c];
+    o->delta = s_delta[c];
+}
+
+bool status_fill_full(status_full_t *f) {
+    memset(f, 0, sizeof *f);
+
+    /* Header, Firmware line, STAT. */
+    status_full_hdr_t *h = &f->hdr;
+    h->version = (uint8_t)STATUS_FULL_VERSION;
+    h->app_mode = (uint8_t)APP_MODE;
+    h->size = (uint16_t)sizeof *f;
+    h->seq = s_seq;
+    h->uptime_ms = (uint32_t)(time_us_64() / 1000u);
+    for (unsigned i = 0; i < sizeof h->build_id && g_build_id[i] != '\0'; i++) {
+        h->build_id[i] = g_build_id[i];
+    }
+    h->partition = s_boot_info_ok ? (int8_t)s_boot_info.partition : (int8_t)STATUS_PARTITION_UNKNOWN;
+    h->boot_type = (uint8_t)s_boot_info.boot_type;
+    h->tbyb = (uint8_t)s_boot_info.tbyb_and_update_info;
+    h->trial = (uint8_t)(s_boot_info_ok && (s_boot_info.tbyb_and_update_info & BOOT_TBYB_AND_UPDATE_FLAG_BUY_PENDING));
+    h->chip_rev = (uint8_t)rp2350_chip_version();
+    h->baud_ok = (uint8_t)g_app_baud_ok;
+
+    /* Last reset. */
+    const crash_t *c = crash_last();
+    status_full_crash_t *cr = &f->crash;
+    cr->kind = c->kind;
+    cr->crumb = c->crumb;
+    cr->exception = c->exception;
+    cr->irq = c->irq;
+    cr->isr_tick = c->isr_tick;
+    cr->loop_tick = c->loop_tick;
+    cr->pc = c->pc;
+    cr->lr = c->lr;
+    cr->cfsr = c->cfsr;
+    if (c->kind == CRASH_KIND_PANIC) {
+        cr->panic_fmt = (uint32_t)(uintptr_t)c->panic_fmt;
+        cr->panic_arg[0] = c->panic_arg[0];
+        cr->panic_arg[1] = c->panic_arg[1];
+        cr->panic_msg_ok = (uint8_t)panic_msg(c, cr->panic_msg);
+    }
+
+    /* UARTs. */
+    for (unsigned k = 0; k < 2u; k++) {
+        status_full_link_t *l = &f->link[k];
+        unsigned b = DIAG_LINK_STRIDE * k;
+        ctr(&l->rx_overflow, (diag_ctr_t)(b + DIAG_L0_RX_OVERFLOW));
+        ctr(&l->tx_reject, (diag_ctr_t)(b + DIAG_L0_TX_REJECT));
+        ctr(&l->framing, (diag_ctr_t)(b + DIAG_L0_FRAMING));
+        ctr(&l->brk, (diag_ctr_t)(b + DIAG_L0_BREAK));
+        ctr(&l->overrun, (diag_ctr_t)(b + DIAG_L0_OVERRUN));
+#if APP_MODE != APP_MODE_USER
+        l->pattern_err.total = g_app_rx_pattern_errors[k];
+        l->pattern_err.delta = s_d_pattern[k];
+#endif
+        l->baud = g_diag_actual_baud[k];
+        l->rx_hwm = g_diag_rx_hwm[k];
+        l->tx_hwm = g_diag_tx_hwm[k];
+        l->tx_irq = g_diag_tx_irq[k];
+        l->rx_bytes = link_rx_bytes((link_id_t)k);
+        l->tx_bytes = link_tx_bytes((link_id_t)k);
+        l->rx_period = s_d_rx[k];
+        l->tx_period = s_d_tx[k];
+    }
+
+    /* Magnetometer. The latest sample is read here, as the console reads it
+     * when it formats its magnetometer lines. */
+    status_full_mag_t *m = &f->mag;
+    ctr(&m->i2c_error, DIAG_MAG_I2C_ERROR);
+    ctr(&m->missed_tick, DIAG_MAG_MISSED_TICK);
+    ctr(&m->timeout, DIAG_MAG_TIMEOUT);
+    ctr(&m->no_ack, DIAG_MAG_NO_ACK);
+    ctr(&m->wrong_id, DIAG_MAG_WRONG_ID);
+    ctr(&m->bus_clear, DIAG_MAG_BUS_CLEAR);
+    ctr(&m->recovered, DIAG_MAG_RECOVERED);
+    ctr(&m->not_ready, DIAG_MAG_NOT_READY);
+    ctr(&m->offset_cal, DIAG_MAG_OFFSET_CAL);
+    ctr(&m->saturated, DIAG_MAG_SATURATED);
+    ctr(&m->runtime_fault, DIAG_MAG_RUNTIME_FAULT);
+    mag_reading_t r;
+    memset(&r, 0, sizeof r);
+    if (mag_read_latest(&r) && r.s.valid) {
+        mag_field(&r, m->field);
+        m->sample_valid = 1u;
+    }
+    for (unsigned i = 0; i < 3u; i++) {
+        m->offset[i] = r.offset[i];
+    }
+    m->offset_valid = (uint8_t)r.offset_valid;
+    m->offset_apply = (uint8_t)r.offset_apply;
+    m->rate_hz = mag_rate_hz();
+    m->rate_req_hz = g_mag_rate_hz;
+    m->rate_req_supported = (uint8_t)mag_rate_supported(m->rate_req_hz);
+    m->bw = mag_rate_bw(m->rate_hz);
+    m->sr_mode = g_mag_sr_mode;
+    m->sr_interval = g_mag_sr_interval;
+    m->fault = (uint8_t)mag_fault();
+    m->cause = (uint8_t)mag_fault_cause();
+    m->fault_id = mag_fault_id();
+#if APP_MODE != APP_MODE_USER
+    m->valid.total = g_app_mag_valid;
+    m->valid.delta = s_d_valid;
+    m->gaps.total = g_app_mag_gaps;
+    m->gaps.delta = s_d_gaps;
+    m->invalid = g_app_mag_invalid;
+    m->stale = g_app_mag_stale;
+    m->noise_n = s_noise_n;
+    for (unsigned i = 0; i < 3u; i++) {
+        m->noise_ug[i] = s_noise_ug[i];
+    }
+#endif
+    const mag_stuck_t *st = mag_stuck();
+    m->stuck_flags = st->flags;
+    m->stuck_ticks = st->ticks;
+    m->stuck_max = st->max_ticks;
+    m->stuck_runs = st->episodes;
+    m->stuck_abrt_src = st->abrt_src;
+    m->stuck_txflr = st->txflr;
+    m->stuck_status = st->status;
+    m->stuck_state = st->state;
+
+    /* Saved settings. */
+    nv_stats_t nv;
+    nv_stats(&nv);
+    f->nv.seq = nv.seq;
+    f->nv.saves = nv.saves;
+    f->nv.erases = nv.erases;
+    f->nv.last_err = nv.last_err;
+    f->nv.last_us = nv.last_us;
+    f->nv.rate_hz = settings_mag_rate_hz();
+    f->nv.offset_apply = (uint8_t)settings_mag_offset_apply();
+    f->nv.offset_raw = settings_get()->mag_offset;
+
+    /* Wiring check. */
+    const wirecheck_t *w = wirecheck_result();
+    status_full_wire_t *fw = &f->wire;
+    fw->ran = (uint8_t)w->ran;
+    fw->sda_low = (uint8_t)w->held_low[WIRE_SDA];
+    fw->scl_low = (uint8_t)w->held_low[WIRE_SCL];
+    fw->sda_pullup = (uint8_t)w->ext_pullup[WIRE_SDA];
+    fw->scl_pullup = (uint8_t)w->ext_pullup[WIRE_SCL];
+    fw->shorted = (uint8_t)w->shorted;
+    fw->mag_found = (uint8_t)wirecheck_found(0u, (uint8_t)MAG_I2C_ADDR);
+    fw->mag_found_swapped = (uint8_t)wirecheck_found(1u, (uint8_t)MAG_I2C_ADDR);
+    for (unsigned s = 0; s < 2u; s++) {
+        fw->n_found[s] = w->n_found[s];
+        memcpy(fw->found[s], w->found[s], WIRE_MAX_FOUND);
+    }
+    fw->verdict = (uint8_t)wirecheck_verdict_id();
+
+    /* Magnetometer start-up. */
+    const mag_boot_t *bt = mag_boot();
+    status_full_boot_t *fb = &f->boot;
+    fb->ran = (uint8_t)bt->ran;
+    fb->id = bt->id;
+    fb->status = bt->status;
+    fb->cause = bt->cause;
+    fb->cal_ok = (uint8_t)bt->cal_ok;
+    fb->cal_status = bt->cal_status;
+    fb->t_fast_us = bt->t_fast_us;
+    fb->t_slow_us = bt->t_slow_us;
+    fb->t_rs_us = bt->t_rs_us;
+    fb->t_200_us = bt->t_200_us;
+    fb->burst_status = bt->burst_status;
+    fb->direct_status = bt->direct_status;
+    fb->verdict = (uint8_t)boot_verdict_id(bt);
+
+    /* Timing. */
+    status_full_timing_t *t = &f->timing;
+    t->isr_uart0_ns = ns(DIAG_T_ISR_UART0_ERR);
+    t->isr_uart1_ns = ns(DIAG_T_ISR_UART1_ERR);
+    t->isr_txdma_ns = ns(DIAG_T_ISR_TX_DMA);
+    t->isr_i2c_ns = ns(DIAG_T_ISR_I2C);
+    t->isr_tick_ns = ns(DIAG_T_ISR_TICK);
+    t->crit_ns = ns(DIAG_T_CRITICAL);
+    t->api_read_ns = ns(DIAG_T_API_READ);
+    t->api_write_ns = ns(DIAG_T_API_WRITE);
+    t->api_mag_ns = ns(DIAG_T_API_MAG);
+    t->loop_max_us = diag_cycles_to_us(g_diag_max_cycles[DIAG_T_LOOP]);
+    t->status_max_us = diag_cycles_to_us(g_diag_max_cycles[DIAG_T_STATUS]);
+    ctr(&t->tick_overrun, DIAG_TICK_OVERRUN);
+    ctr(&t->epoch_overrun, DIAG_EPOCH_OVERRUN);
+#if APP_MODE == APP_MODE_USER
+    t->epoch_last_us = us(g_prof[PROF_EPOCH].last);
+    t->epoch_max_us = us(g_prof[PROF_EPOCH].max);
+    t->epoch_avg_us = us(prof_avg(PROF_EPOCH));
+    t->epoch_start_max_us = g_epoch_start_max_us;
+    t->epoch_count = (uint32_t)g_prof[PROF_EPOCH].count;
+    for (unsigned i = 1; i < PROF_COUNT; i++) {
+        t->prof[i - 1u].last_us = us(g_prof[i].last);
+        t->prof[i - 1u].max_us = us(g_prof[i].max);
+        t->prof[i - 1u].avg_us = us(prof_avg((prof_id_t)i));
+    }
+#endif
+    return s_seq != 0u;
+}
+
+bool status_fill_compact(status_compact_t *c) {
+    static status_full_t s_full; /* static: too big for the stack (B-23) */
+    bool ok = status_fill_full(&s_full);
+    status_compact_from_full(&s_full, c);
+    return ok;
+}
+
 #else
 
 void status_init(void) {}
 void status_poll(void) {}
+
+uint32_t status_seq(void) {
+    return 0u;
+}
+
+bool status_fill_full(status_full_t *f) {
+    memset(f, 0, sizeof *f);
+    return false;
+}
+
+bool status_fill_compact(status_compact_t *c) {
+    memset(c, 0, sizeof *c);
+    return false;
+}
 
 #endif

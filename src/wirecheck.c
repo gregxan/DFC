@@ -181,45 +181,68 @@ bool wirecheck_found(unsigned s, uint8_t addr) {
     return false;
 }
 
-const char *wirecheck_verdict(void) {
+/* Verdicts, indexed by wirecheck_verdict_id(). */
+static const char *const k_verdict[WIRE_VERDICT_COUNT] = {
+    [WIRE_VERDICT_NOT_RUN] = "not run",
+    [WIRE_VERDICT_BOTH_LOW] = "SDA and SCL both held low: shorted to GND, or the sensor's pull-ups go to an unpowered VDDIO",
+    [WIRE_VERDICT_SDA_LOW] = "SDA (D4) held low: shorted to GND, or pulled to an unpowered VDDIO",
+    [WIRE_VERDICT_SCL_LOW] = "SCL (D5) held low: shorted to GND, or pulled to an unpowered VDDIO",
+    [WIRE_VERDICT_SHORTED] = "SDA and SCL are shorted together",
+    [WIRE_VERDICT_NO_PULLUPS] =
+        "sensor answers at 0x30, but SDA/SCL lack external pull-ups (too weak for 400 kHz): add 4.7k to 3V3",
+    [WIRE_VERDICT_OK] = "sensor answers at 0x30 as wired: wiring OK",
+    [WIRE_VERDICT_SWAPPED] = "sensor answers only with SDA/SCL swapped: swap the D4/D5 wires",
+    [WIRE_VERDICT_OTHER_DEVICE] = "a device answers, but not at 0x30: a different chip, or not an MMC5983MA",
+    [WIRE_VERDICT_NOTHING_NO_PULLUPS] =
+        "nothing answers and no pull-ups seen: sensor VDDIO not powered, or SDA/SCL not reaching the sensor",
+    [WIRE_VERDICT_NO_SDA_PULLUP] = "nothing answers; pull-up on SCL but not SDA: check the SDA (D4) wire",
+    [WIRE_VERDICT_NO_SCL_PULLUP] = "nothing answers; pull-up on SDA but not SCL: check the SCL (D5) wire",
+    [WIRE_VERDICT_NOTHING] = "pull-ups present but nothing answers: check CS is tied to VDDIO, VDD is powered, and GND",
+};
+
+unsigned wirecheck_verdict_id(void) {
     const wirecheck_t *w = &s_wc;
     if (!w->ran) {
-        return "not run";
+        return WIRE_VERDICT_NOT_RUN;
     }
     if (w->held_low[0] && w->held_low[1]) {
-        return "SDA and SCL both held low: shorted to GND, or the sensor's pull-ups go to an unpowered VDDIO";
+        return WIRE_VERDICT_BOTH_LOW;
     }
     if (w->held_low[0]) {
-        return "SDA (D4) held low: shorted to GND, or pulled to an unpowered VDDIO";
+        return WIRE_VERDICT_SDA_LOW;
     }
     if (w->held_low[1]) {
-        return "SCL (D5) held low: shorted to GND, or pulled to an unpowered VDDIO";
+        return WIRE_VERDICT_SCL_LOW;
     }
     if (w->shorted) {
-        return "SDA and SCL are shorted together";
+        return WIRE_VERDICT_SHORTED;
     }
     if (wirecheck_found(0u, (uint8_t)MAG_I2C_ADDR)) {
         if (!w->ext_pullup[0] || !w->ext_pullup[1]) {
-            return "sensor answers at 0x30, but SDA/SCL lack external pull-ups (too weak for 400 kHz): add 4.7k to 3V3";
+            return WIRE_VERDICT_NO_PULLUPS;
         }
-        return "sensor answers at 0x30 as wired: wiring OK";
+        return WIRE_VERDICT_OK;
     }
     if (wirecheck_found(1u, (uint8_t)MAG_I2C_ADDR)) {
-        return "sensor answers only with SDA/SCL swapped: swap the D4/D5 wires";
+        return WIRE_VERDICT_SWAPPED;
     }
     if (w->n_found[0] != 0u || w->n_found[1] != 0u) {
-        return "a device answers, but not at 0x30: a different chip, or not an MMC5983MA";
+        return WIRE_VERDICT_OTHER_DEVICE;
     }
     if (!w->ext_pullup[0] && !w->ext_pullup[1]) {
-        return "nothing answers and no pull-ups seen: sensor VDDIO not powered, or SDA/SCL not reaching the sensor";
+        return WIRE_VERDICT_NOTHING_NO_PULLUPS;
     }
     if (!w->ext_pullup[0]) {
-        return "nothing answers; pull-up on SCL but not SDA: check the SDA (D4) wire";
+        return WIRE_VERDICT_NO_SDA_PULLUP;
     }
     if (!w->ext_pullup[1]) {
-        return "nothing answers; pull-up on SDA but not SCL: check the SCL (D5) wire";
+        return WIRE_VERDICT_NO_SCL_PULLUP;
     }
-    return "pull-ups present but nothing answers: check CS is tied to VDDIO, VDD is powered, and GND";
+    return WIRE_VERDICT_NOTHING;
+}
+
+const char *wirecheck_verdict(void) {
+    return k_verdict[wirecheck_verdict_id()];
 }
 
 #else

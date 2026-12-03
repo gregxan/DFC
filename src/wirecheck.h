@@ -46,4 +46,23 @@ bool wirecheck_found(unsigned s, uint8_t addr);
 /* One-line conclusion for a person, e.g. "swap the SDA/SCL wires". */
 const char *wirecheck_verdict(void);
 
+/* The same conclusion as a number (status records, status_rec.h). */
+enum {
+    WIRE_VERDICT_NOT_RUN = 0,
+    WIRE_VERDICT_BOTH_LOW,
+    WIRE_VERDICT_SDA_LOW,
+    WIRE_VERDICT_SCL_LOW,
+    WIRE_VERDICT_SHORTED,
+    WIRE_VERDICT_NO_PULLUPS,
+    WIRE_VERDICT_OK,
+    WIRE_VERDICT_SWAPPED,
+    WIRE_VERDICT_OTHER_DEVICE,
+    WIRE_VERDICT_NOTHING_NO_PULLUPS,
+    WIRE_VERDICT_NO_SDA_PULLUP,
+    WIRE_VERDICT_NO_SCL_PULLUP,
+    WIRE_VERDICT_NOTHING,
+    WIRE_VERDICT_COUNT
+};
+unsigned wirecheck_verdict_id(void);
+
 #endif /* WIRECHECK_H */

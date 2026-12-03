@@ -62,6 +62,7 @@ set(APP_SOURCES
     src/diag.c
     src/prof.c
     src/status.c
+    src/status_rec.c
     src/wirecheck.c
     src/crash.c
     src/updater.c
