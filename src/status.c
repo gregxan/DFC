@@ -741,13 +741,13 @@ static int format_human(unsigned line) {
         nv_stats(&st);
         int len;
         if (st.seq == 0u) {
-            len = put(0, "  Saved       nothing (defaults: %u Hz, offset removed); 's' saves the current settings\r\n",
+            len = put(0, "  Saved       nothing (defaults: %u Hz, offset subtracted); 's' saves the current settings\r\n",
                       (unsigned)MAG_RATE_DEFAULT_HZ);
         } else {
             uint32_t saved = settings_mag_rate_hz();
             len = put(0, "  Saved       %" PRIu32 " Hz%s, offset %s%s, record %" PRIu32 "\r\n",
                       saved != 0u ? saved : (uint32_t)MAG_RATE_DEFAULT_HZ, saved != 0u ? "" : " (default)",
-                      settings_mag_offset_apply() ? "removed" : "left in",
+                      settings_mag_offset_apply() ? "subtracted" : "not subtracted",
                       settings_get()->mag_offset == NV_OFFSET_DEFAULT ? " (default)" : "", st.seq);
         }
         if (st.last_err != 0) {
@@ -854,8 +854,8 @@ static int format_human(unsigned line) {
                         "SET/RESET %s   saturated %" PRIu32 "\r\n",
                         s_mag.offset[0], s_mag.offset[1], s_mag.offset[2],
                         !s_mag.offset_valid  ? "not calibrated"
-                        : s_mag.offset_apply ? "calibrated, removed"
-                                             : "calibrated, LEFT IN (o)",
+                        : s_mag.offset_apply ? "calibrated, subtracted from Field"
+                                             : "calibrated, NOT subtracted from Field (o)",
                         s_total[DIAG_MAG_OFFSET_CAL], a,
                         s_total[DIAG_MAG_SATURATED]);
     case H_WIRE: { /* Rev 2.18: start-up wiring check */
@@ -1108,7 +1108,8 @@ void status_poll(void) {
         /* M-3b (Rev 2.25): next rate; shown from the next report. */
         g_mag_rate_hz = mag_rate_next(g_mag_rate_hz);
     } else if (ch == 'o' || ch == 'O') {
-        /* M-4c (Rev 2.28): offset removed / left in, from the next report. */
+        /* M-4c (Rev 2.28): offset subtracted from Field or not, from the next
+         * report (the next mag_read_latest() picks up the choice). */
         mag_set_offset_apply(!mag_offset_apply());
     } else if (ch == 's' || ch == 'S') {
         /* NV-12 (Rev 2.28): save the current rate and offset choice as the

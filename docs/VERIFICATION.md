@@ -21,6 +21,18 @@ section. Procedures not listed there have not been run.
 | Offset removal (180° turn), axis orientation, SDA short to GND, sensor power-cycle at run time (M-2b) | Not run |
 | SET/RESET modes, saturation, M-8 durations, V-5a, supply current | Not run (need a debugger, analyzer or meter) |
 
+**Rev 2.28 bench status.**
+
+| Check | Status |
+|---|---|
+| Saved settings, "Non-volatile settings" below (V-12) | Pass (host test and board) |
+| Offset choice `o` (M-4c): field shifts by the offset, survives a power cycle | Pass |
+| Updates over UART0, several builds in a row (V-9) | Pass |
+| `~` USB detach (B-20): drive appears every time | Pass, a few tries (10 not yet done) |
+| Rates 500 and 250 Hz, sample count (M-13a), epoch jitter at lower rates (EX-10) | Not run |
+| UART1: updater, link lock (back pads not wired) | Not run |
+| Release-build update over UART (no USB console to watch); loopback tests B–D | Not run |
+
 **UART0 loopback, diag-pattern (Rev 2.25, D6→D7 jumper, magnetometer at 1 kHz), 23.3 min logged.**
 
 | Check | Result |
@@ -84,7 +96,8 @@ py -m pip install -r tools/requirements.txt
      is as before.
 3. Copy the same `firmware.uf2` again. **Firmware** reads `slot A (flash
    update boot)`, then `slot A (normal boot)` after R, and also after a power
-   cycle: the old slot was invalidated.
+   cycle. Slot B is not erased here: A wins the tie between unversioned
+   images (DESIGN 4a).
 4. Note the chip revision shown (A2 needs the E10 block; A3 and later ignore
    it).
 
@@ -156,6 +169,9 @@ USB detach first (`04685da`), the drive appeared on every try on the bench.
 
 ## Non-volatile settings (NV-1 … NV-13, Rev 2.28)
 
+Bench (Rev 2.28): saved rate and offset choice verified on the board,
+including power cycles and updates. **Pass.**
+
 Host test (Rev 2.28): `nvstore.c` against simulated flash. 1,000+ saves
 wrapped the ring many times, with torn programs (every 37th save) and torn
 erases (at sector changes). The last completed value was always loaded.
@@ -166,7 +182,7 @@ On the board (diag build, USB console):
 1. Fresh state: the report shows `Saved       nothing`. (After an earlier test,
    go to step 2.)
 2. Type `r` until the `Rate` line shows 100 Hz, then `s`. **Pass:** `Saved
-   100 Hz, offset removed (default), record N`, with "1 save(s) … last took ~1 ms".
+   100 Hz, offset subtracted (default), record N`, with "1 save(s) … last took ~1 ms".
 3. Unplug USB and plug it back in. **Pass:** `Rate` shows 100 Hz from the
    start, and `Saved` shows the same record N.
 4. Type `s` again without changing the rate. **Pass:** the save count does not
@@ -180,10 +196,10 @@ On the board (diag build, USB console):
    either the old or the new rate, never a fault.
 7. Firmware update with `dfc_update.py`. **Pass:** the saved rate is kept.
 8. Offset choice (M-4c): type `o`. **Pass:** the Offset line shows
-   `calibrated, LEFT IN (o)`, and the Field values move by about the offset.
-   Type `s`, power-cycle, and check that it is still left in. Type `o` again
-   (`calibrated, removed`) and `s`.
-9. Set it back: `r` to 1000 Hz, offset removed, then `s`.
+   `calibrated, NOT subtracted from Field (o)`, and the Field values move by about the offset.
+   Type `s`, power-cycle, and check that it is still not subtracted. Type `o` again
+   (`calibrated, subtracted from Field`) and `s`.
+9. Set it back: `r` to 1000 Hz, offset subtracted, then `s`.
 
 ## Test setup
 
