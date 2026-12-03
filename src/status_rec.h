@@ -14,7 +14,7 @@
  *                     indexed by the codes stored here (crash crumb, fault
  *                     cause, IRQ number, CFSR bits, verdict ids, ...).
  *
- *   status_compact_t  Packed, 94 bytes. Keeps what a person needs during a
+ *   status_compact_t  Packed, 110 bytes. Keeps what a person needs during a
  *                     debug session to decide that something is wrong and
  *                     where to look. Every ATTENTION item of the readable
  *                     report can be worked out from it (deltas from two
@@ -30,6 +30,9 @@
  * formats a line. Fill them from the main loop only (status_fill_full(),
  * status_fill_compact() in status.h). status_seq() changes when a new
  * snapshot exists, so the application can fill and send once per report.
+ *
+ * Both end in four reserved 32-bit words, always 0, so fields can be added
+ * later without moving the others.
  *
  * Byte order: little-endian (RP2350). Neither struct has a pointer, a bool
  * or any implicit padding. Their layout is fixed by the _Static_asserts at
@@ -260,6 +263,7 @@ typedef struct {
     status_full_wire_t wire;
     status_full_boot_t boot;
     status_full_timing_t timing;
+    uint32_t reserved[4]; /* for future fields: sent as 0, ignored by readers */
 } status_full_t;
 
 /* ===================================================================== */
@@ -377,6 +381,7 @@ typedef struct __attribute__((packed)) {
     uint16_t loop_max_us;       /* user: epoch work; test apps: loop pass   */
     uint16_t tick_overrun;      /* totals                                   */
     uint16_t epoch_overrun;
+    uint32_t reserved[4];       /* for future fields: sent as 0, ignored by readers */
 } status_compact_t;
 
 /* Compact record from a full one (pure: no hardware access, usable on a
@@ -394,9 +399,11 @@ _Static_assert(sizeof(status_full_nv_t) == 28u, "status_full_nv_t layout");
 _Static_assert(sizeof(status_full_wire_t) == 20u, "status_full_wire_t layout");
 _Static_assert(sizeof(status_full_boot_t) == 20u, "status_full_boot_t layout");
 _Static_assert(sizeof(status_full_timing_t) == 116u, "status_full_timing_t layout");
-_Static_assert(sizeof(status_full_t) == 728u, "status_full_t layout");
+_Static_assert(sizeof(status_full_t) == 744u, "status_full_t layout");
 _Static_assert(sizeof(status_compact_link_t) == 20u, "status_compact_link_t layout");
-_Static_assert(sizeof(status_compact_t) == 94u, "status_compact_t layout");
+_Static_assert(sizeof(status_compact_t) == 110u, "status_compact_t layout");
 _Static_assert(offsetof(status_compact_t, link) == 41u, "status_compact_t layout");
+_Static_assert(offsetof(status_compact_t, reserved) == 94u, "status_compact_t layout");
+_Static_assert(offsetof(status_full_t, reserved) == 728u, "status_full_t layout");
 
 #endif /* STATUS_REC_H */
